@@ -1,0 +1,17 @@
+# ufbt working/build directories
+.ufbt/
+dist/
+build/
+
+# Built application packages
+*.fap
+
+# Editor/OS cruft
+.DS_Store
+*.swp
+
+# Local, untracked copy of the Unleashed firmware source, kept only as a
+# reference for reading SDK call sites (see scripts/fetch-firmware-ref.sh).
+# Deliberately git-ignored rather than a submodule so it is never tracked or
+# turned into a pinned dependency.
+/unleashed-firmware/

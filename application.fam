@@ -1,0 +1,12 @@
+App(
+    appid="nfc_playlist",
+    name="NFC Playlist",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="nfc_playlist_app",
+    requires=["gui"],
+    stack_size=4 * 1024,
+    fap_icon="nfc_playlist_10px.png",
+    fap_category="NFC",
+    fap_author="Tim Martin",
+    fap_description="Emulate an ordered list of saved NFC files one at a time.",
+)
