@@ -81,9 +81,6 @@ Plug the Flipper into your computer with the USB-C cable and let ufbt do it.
 ```shell
 # Build, copy dist/nfc_playlist.fap to apps/NFC/ over USB, and launch it
 ufbt launch
-
-# Or just copy the current build over USB without launching
-ufbt install
 ```
 
 Only one program can hold the USB serial port at a time, so close qFlipper (or
