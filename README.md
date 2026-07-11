@@ -47,38 +47,54 @@ works.
    - `Right` or `OK`: next tag
    - `Left`: previous tag
    - `Up`: shuffle the list into a random order and jump to the new first tag
-     (the Flipper buzzes once and the status line shows "Shuffled")
-   - `Back`: exit The list wraps around, so you can cycle forever.
+   - `Back`: exit
 
-USB is only needed to install the app or push new builds. Once installed, the
-app runs standalone on the Flipper's own hardware and battery.
-
-## Building with ufbt (recommended)
+## Building
 
 [ufbt](https://pypi.org/project/ufbt/) builds a single app against a downloaded
-SDK, with no need to clone the full firmware. Because this runs on Unleashed
-firmware, point ufbt at the Unleashed SDK so the app's API version matches your
-device.
+SDK. Because this runs on Unleashed firmware, point ufbt at the Unleashed SDK so
+the app's API version matches your device.
 
 One-time setup:
 
-```nu
+```shell
 uv tool install ufbt
 ufbt update --index-url=https://up.unleashedflip.com/directory.json
 ```
 
 Everyday use, from inside this repo:
 
-```nu
-# Build only. Output lands in dist/nfc_playlist.fap
+```shell
+# Output lands in dist/nfc_playlist.fap
 ufbt
-
-# Build, upload over USB, and launch on the device
-ufbt launch
 ```
 
-If you prefer to install manually instead of `ufbt launch`, copy
-`dist/nfc_playlist.fap` to the SD card under `apps/NFC/`.
+## Installing onto the Flipper
+
+You install the app by getting the built `.fap` onto the Flipper's SD card,
+under `apps/NFC/`. There are two ways to get the file there.
+
+### Over USB (easiest)
+
+Plug the Flipper into your computer with the USB-C cable and let ufbt do it.
+
+```shell
+# Build, copy dist/nfc_playlist.fap to apps/NFC/ over USB, and launch it
+ufbt launch
+
+# Or just copy the current build over USB without launching
+ufbt install
+```
+
+Only one program can hold the USB serial port at a time, so close qFlipper (or
+any other tool talking to the Flipper) before running these.
+
+### By moving the SD card
+
+If you would rather not use ufbt's uploader, take the microSD card out of the
+Flipper, put it in your computer, and copy `dist/nfc_playlist.fap` into the
+`apps/NFC/` folder on the card. Put the card back in the Flipper. (qFlipper's
+file manager can do the same copy over USB without ejecting the card.)
 
 ## Project layout
 
