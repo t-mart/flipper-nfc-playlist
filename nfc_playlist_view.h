@@ -20,10 +20,13 @@ void nfc_playlist_view_set_callback(
     void* context);
 
 /** Update what the screen shows for the currently emulated tag.
- *  `index` is zero-based; `error` marks that the tag failed to load. */
+ *  `index` is zero-based; `error` marks that the tag failed to load;
+ *  `shuffled` marks that the list was just reshuffled (shown until the next
+ *  navigation). */
 void nfc_playlist_view_update(
     NfcPlaylistView* instance,
     size_t index,
     size_t total,
     const char* name,
-    bool error);
+    bool error,
+    bool shuffled);

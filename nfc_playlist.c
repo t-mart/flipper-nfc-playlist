@@ -2,6 +2,7 @@
 #include "nfc_playlist_view.h"
 
 #include <furi.h>
+#include <furi_hal_random.h>
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
 #include <gui/modules/widget.h>
@@ -44,6 +45,7 @@ static const char* nfc_playlist_help_text =
     "Controls:\n"
     "- Right / OK: next tag\n"
     "- Left: previous tag\n"
+    "- Up: shuffle the list\n"
     "- Back: exit";
 
 typedef struct {
@@ -56,90 +58,147 @@ typedef struct {
     NfcPlaylistView* view;
     NfcPlaylistEmulator* emulator;
 
-    FuriString** paths;
+    // The playlist file stays open for the whole player session. Instead of
+    // holding every resolved path in RAM (heavy for ~1000-entry sets), we keep
+    // only the byte offset of each valid line and read/resolve one on demand.
+    Stream* stream;
+    FuriString* base_dir;
+    uint32_t* offsets;
     size_t count;
     size_t index;
     bool intro_confirmed;
 } NfcPlaylistApp;
 
 static void nfc_playlist_clear(NfcPlaylistApp* app) {
-    for(size_t i = 0; i < app->count; i++) {
-        furi_string_free(app->paths[i]);
-    }
-    free(app->paths);
-    app->paths = NULL;
+    free(app->offsets);
+    app->offsets = NULL;
     app->count = 0;
+    app->index = 0;
+
+    if(app->stream) {
+        buffered_file_stream_close(app->stream);
+        stream_free(app->stream);
+        app->stream = NULL;
+    }
+    if(app->base_dir) {
+        furi_string_free(app->base_dir);
+        app->base_dir = NULL;
+    }
 }
 
-static void nfc_playlist_add(NfcPlaylistApp* app, const FuriString* path) {
-    app->paths = realloc(app->paths, sizeof(FuriString*) * (app->count + 1)); //-V701
-    app->paths[app->count] = furi_string_alloc_set(path);
+static void nfc_playlist_add_offset(NfcPlaylistApp* app, uint32_t offset) {
+    app->offsets = realloc(app->offsets, sizeof(uint32_t) * (app->count + 1)); //-V701
+    app->offsets[app->count] = offset;
     app->count++;
 }
 
-// Parse a .txt playlist: one .nfc path per line; blank lines and lines starting
-// with '#' are ignored. Paths starting with '/' are used as-is; all others are
-// treated as relative to the directory containing the playlist file (a leading
-// "./" is stripped first). Returns true if at least one entry was found.
+// Resolve one raw playlist line into an absolute path. Paths starting with '/'
+// are used as-is; all others are treated as relative to base_dir (a leading
+// "./" is stripped first). `line` is trimmed in place.
+static void
+    nfc_playlist_resolve(const char* base_dir, FuriString* line, FuriString* resolved) {
+    furi_string_trim(line);
+    if(furi_string_get_char(line, 0) == '/') {
+        furi_string_set(resolved, line);
+    } else {
+        if(furi_string_start_with_str(line, "./")) {
+            furi_string_right(line, 2);
+        }
+        path_concat(base_dir, furi_string_get_cstr(line), resolved);
+    }
+}
+
+// Index a .txt playlist without holding it in RAM: scan once and record the
+// byte offset of each valid entry line. Blank lines and lines starting with '#'
+// are ignored. The stream stays open so entries can be read on demand. Returns
+// true if at least one entry was found.
 static bool nfc_playlist_load(NfcPlaylistApp* app, const char* path) {
     nfc_playlist_clear(app);
 
-    FuriString* base_dir = furi_string_alloc();
-    path_extract_dirname(path, base_dir);
+    app->base_dir = furi_string_alloc();
+    path_extract_dirname(path, app->base_dir);
 
-    Stream* stream = buffered_file_stream_alloc(app->storage);
-    if(buffered_file_stream_open(stream, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
-        FuriString* line = furi_string_alloc();
-        FuriString* resolved = furi_string_alloc();
-        while(stream_read_line(stream, line)) {
-            furi_string_trim(line);
-            if(furi_string_empty(line)) continue;
-            if(furi_string_get_char(line, 0) == '#') continue;
-
-            if(furi_string_get_char(line, 0) == '/') {
-                furi_string_set(resolved, line);
-            } else {
-                if(furi_string_start_with_str(line, "./")) {
-                    furi_string_right(line, 2);
-                }
-                path_concat(
-                    furi_string_get_cstr(base_dir), furi_string_get_cstr(line), resolved);
-            }
-            nfc_playlist_add(app, resolved);
-        }
-        furi_string_free(resolved);
-        furi_string_free(line);
+    app->stream = buffered_file_stream_alloc(app->storage);
+    if(!buffered_file_stream_open(app->stream, path, FSAM_READ, FSOM_OPEN_EXISTING)) {
+        nfc_playlist_clear(app);
+        return false;
     }
-    buffered_file_stream_close(stream);
-    stream_free(stream);
 
-    furi_string_free(base_dir);
-    return app->count > 0;
+    FuriString* line = furi_string_alloc();
+    uint32_t offset = (uint32_t)stream_tell(app->stream);
+    while(stream_read_line(app->stream, line)) {
+        uint32_t next = (uint32_t)stream_tell(app->stream);
+        furi_string_trim(line);
+        if(!furi_string_empty(line) && furi_string_get_char(line, 0) != '#') {
+            nfc_playlist_add_offset(app, offset);
+        }
+        offset = next;
+    }
+    furi_string_free(line);
+
+    if(app->count == 0) {
+        nfc_playlist_clear(app);
+        return false;
+    }
+    return true;
 }
 
-static void nfc_playlist_emulate_current(NfcPlaylistApp* app) {
-    const char* path = furi_string_get_cstr(app->paths[app->index]);
-    bool ok = nfc_playlist_emulator_start(app->emulator, path);
+// Read and resolve the entry at `index` by seeking to its recorded offset.
+static bool nfc_playlist_path_at(NfcPlaylistApp* app, size_t index, FuriString* resolved) {
+    if(!stream_seek(app->stream, app->offsets[index], StreamOffsetFromStart)) return false;
+
+    FuriString* line = furi_string_alloc();
+    bool ok = stream_read_line(app->stream, line);
+    if(ok) {
+        nfc_playlist_resolve(furi_string_get_cstr(app->base_dir), line, resolved);
+    }
+    furi_string_free(line);
+    return ok;
+}
+
+// Fisher-Yates over the offset array using the hardware RNG.
+static void nfc_playlist_shuffle(NfcPlaylistApp* app) {
+    for(size_t i = app->count; i > 1; i--) {
+        size_t j = furi_hal_random_get() % i;
+        uint32_t tmp = app->offsets[i - 1];
+        app->offsets[i - 1] = app->offsets[j];
+        app->offsets[j] = tmp;
+    }
+}
+
+static void nfc_playlist_emulate_current(NfcPlaylistApp* app, bool shuffled) {
+    FuriString* path = furi_string_alloc();
+    bool ok = nfc_playlist_path_at(app, app->index, path);
+    if(ok) {
+        ok = nfc_playlist_emulator_start(app->emulator, furi_string_get_cstr(path));
+    }
 
     FuriString* name = furi_string_alloc();
-    path_extract_filename_no_ext(path, name);
+    path_extract_filename_no_ext(furi_string_get_cstr(path), name);
     nfc_playlist_view_update(
-        app->view, app->index, app->count, furi_string_get_cstr(name), !ok);
+        app->view, app->index, app->count, furi_string_get_cstr(name), !ok, shuffled);
     furi_string_free(name);
+    furi_string_free(path);
 }
 
 static void nfc_playlist_input_callback(InputKey key, void* context) {
     NfcPlaylistApp* app = context;
+    bool shuffled = false;
 
     if(key == InputKeyRight || key == InputKeyOk) {
         app->index = (app->index + 1) % app->count;
     } else if(key == InputKeyLeft) {
         app->index = (app->index + app->count - 1) % app->count;
+    } else if(key == InputKeyUp) {
+        nfc_playlist_shuffle(app);
+        app->index = 0;
+        shuffled = true;
+        notification_message(app->notifications, &sequence_single_vibro);
     } else {
         return;
     }
 
-    nfc_playlist_emulate_current(app);
+    nfc_playlist_emulate_current(app, shuffled);
 }
 
 static bool nfc_playlist_navigation_callback(void* context) {
@@ -184,7 +243,9 @@ static NfcPlaylistApp* nfc_playlist_app_alloc(void) {
     app->storage = furi_record_open(RECORD_STORAGE);
     app->notifications = furi_record_open(RECORD_NOTIFICATION);
 
-    app->paths = NULL;
+    app->stream = NULL;
+    app->base_dir = NULL;
+    app->offsets = NULL;
     app->count = 0;
     app->index = 0;
 
@@ -246,7 +307,7 @@ static void nfc_playlist_app_run(NfcPlaylistApp* app) {
     if(dialog_file_browser_show(app->dialogs, path, path, &options)) {
         if(nfc_playlist_load(app, furi_string_get_cstr(path))) {
             app->index = 0;
-            nfc_playlist_emulate_current(app);
+            nfc_playlist_emulate_current(app, false);
             // Fast magenta LED blink while emulating, same as the stock NFC app.
             notification_message(app->notifications, &sequence_blink_start_magenta);
             view_dispatcher_switch_to_view(app->view_dispatcher, NfcPlaylistViewPlayer);

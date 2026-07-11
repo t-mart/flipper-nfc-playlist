@@ -118,12 +118,21 @@ amiibo.
 
 ### Playlist parsing (nfc_playlist.c, nfc_playlist_load)
 
-Reads the chosen `.txt` line by line with `buffered_file_stream` +
-`stream_read_line`. Trims each line, skips blanks and `#` comments. Lines
-starting with `/` are absolute; everything else is resolved against the playlist
-file's own directory (`path_extract_dirname` + `path_concat`), with a leading
-`./` stripped first. Resolved absolute paths are stored as an array of
-`FuriString*` grown with realloc.
+Indexes the chosen `.txt` without holding it in RAM. One pass with
+`buffered_file_stream` + `stream_read_line` records the byte offset
+(`stream_tell` before each read) of every valid entry line, skipping blanks and
+`#` comments. Offsets are stored as a `uint32_t*` array grown with realloc (~4
+bytes/entry vs a full `FuriString` path each), and the stream stays open for the
+whole player session. Entries are read on demand by `nfc_playlist_path_at`
+(`stream_seek` to the offset, `stream_read_line`, then resolve). Resolution:
+lines starting with `/` are absolute; everything else is resolved against the
+playlist file's own directory (`path_extract_dirname` + `path_concat`), with a
+leading `./` stripped first.
+
+Shuffle (`nfc_playlist_shuffle`) is a Fisher-Yates permutation of the offset
+array seeded from `furi_hal_random_get()` (hardware RNG). It resets the index to
+0 and the view shows a transient "Shuffled" status plus a `sequence_single_vibro`
+buzz.
 
 ### UI (nfc_playlist.c flow + nfc_playlist_view.c)
 
@@ -135,8 +144,9 @@ ViewDispatcher with two views:
   Start sends a custom event that sets `intro_confirmed` and stops the
   dispatcher; Back leaves `intro_confirmed` false and the app exits.
 - `NfcPlaylistViewPlayer` - custom `View` with draw/input callbacks. Shows
-  "index / total", the current tag basename, status, and Prev/Next hints.
-  Right/OK = next, Left = previous (both wrap via modulo), Back exits.
+  "index / total", the current tag basename, status, and Prev/Next/^Shuffle
+  hints. Right/OK = next, Left = previous (both wrap via modulo), Up = shuffle,
+  Back exits.
 
 `nfc_playlist_app_run` runs the dispatcher once for the intro, then (if
 confirmed) shows the file browser (`dialog_file_browser_show`, `.txt` filter,
@@ -151,11 +161,12 @@ Empty/invalid playlists show a one-line `DialogMessage`.
   games write back; the stock app handles that with shadow files. This app does
   not, for simplicity and safety. If write-back is ever wanted, model it on the
   stock emulate-scene stop handler.
-- All playlist paths are loaded into RAM up front. Known caveat: very large
-  playlists (the user has an amiibo set of ~950 entries) may be heavy on the
-  Flipper heap. If it crashes on load or shows "No valid entries" right after
-  selecting a large file, switch to streaming entries on demand (store file
-  offsets or read line N lazily) instead of holding all FuriString paths.
+- Playlists are streamed, not held in RAM. Only a `uint32_t` byte offset per
+  entry is kept; each path is read and resolved on demand from the still-open
+  file. This replaced an earlier design that held every path as a `FuriString`,
+  which could OOM the Flipper heap on large sets (the user has an amiibo set of
+  ~950 entries). If memory ever becomes a concern again, the offset array itself
+  is the next thing to page out, but at ~4 bytes/entry that is far off.
 - Conventions: plain ASCII in code and docs, no em/en-dashes or unicode. Favor
   pure functions, early returns. The user handles all git operations and
   dependency installs themselves; prepare files and hand over commands, do not

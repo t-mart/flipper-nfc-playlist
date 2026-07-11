@@ -45,6 +45,8 @@ works.
 5. The first tag begins emulating and the LED blinks magenta. Controls:
    - `Right` or `OK`: next tag
    - `Left`: previous tag
+   - `Up`: shuffle the list into a random order and jump to the new first tag
+     (the Flipper buzzes once and the status line shows "Shuffled")
    - `Back`: exit The list wraps around, so you can cycle forever.
 
 USB is only needed to install the app or push new builds. Once installed, the

@@ -16,6 +16,7 @@ typedef struct {
     size_t index;
     size_t total;
     bool error;
+    bool shuffled;
 } NfcPlaylistViewModel;
 
 static void nfc_playlist_view_draw_callback(Canvas* canvas, void* _model) {
@@ -34,11 +35,15 @@ static void nfc_playlist_view_draw_callback(Canvas* canvas, void* _model) {
     canvas_set_font(canvas, FontPrimary);
     canvas_draw_str(canvas, 2, 34, furi_string_get_cstr(line));
 
+    const char* status = model->error ? "Load error - skip with Next" :
+                         model->shuffled ? "Shuffled" :
+                                           "Emulating...";
     canvas_set_font(canvas, FontSecondary);
-    canvas_draw_str(canvas, 2, 46, model->error ? "Load error - skip with Next" : "Emulating...");
+    canvas_draw_str(canvas, 2, 46, status);
 
     elements_button_left(canvas, "Prev");
     elements_button_right(canvas, "Next");
+    canvas_draw_str_aligned(canvas, 64, 63, AlignCenter, AlignBottom, "^Shuffle");
 
     furi_string_free(line);
 }
@@ -51,6 +56,7 @@ static bool nfc_playlist_view_input_callback(InputEvent* event, void* context) {
     switch(event->key) {
     case InputKeyLeft:
     case InputKeyRight:
+    case InputKeyUp:
     case InputKeyOk:
         if(instance->callback) instance->callback(event->key, instance->context);
         return true;
@@ -99,7 +105,8 @@ void nfc_playlist_view_update(
     size_t index,
     size_t total,
     const char* name,
-    bool error) {
+    bool error,
+    bool shuffled) {
     furi_assert(instance);
     with_view_model(
         instance->view,
@@ -108,6 +115,7 @@ void nfc_playlist_view_update(
             model->index = index;
             model->total = total;
             model->error = error;
+            model->shuffled = shuffled;
             strncpy(model->name, name, NAME_LEN_MAX - 1);
             model->name[NAME_LEN_MAX - 1] = '\0';
         },
