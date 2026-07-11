@@ -24,9 +24,10 @@ A plain `.txt` file, one NFC file path per line:
 /ext/nfc/amiibo/link.nfc
 
 # Relative paths are resolved against the folder that contains THIS playlist
-# file. A leading "./" is optional.
+# file. A leading "./" is optional, and "../" climbs up a folder.
 ./amiibo/zelda.nfc
 amiibo/ganon.nfc
+../shared/mario.nfc
 ```
 
 So if your playlist lives at `/ext/nfc/sets/zelda.txt`, then `./link.nfc`

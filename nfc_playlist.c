@@ -92,9 +92,45 @@ static void nfc_playlist_add_offset(NfcPlaylistApp* app, uint32_t offset) {
     app->count++;
 }
 
+// Collapse "." and ".." components in an absolute path, in place. Trusted
+// input, so this is a correctness helper, not a sandbox: ".." that would climb
+// above the root is simply clamped to the root. The SDK's path.h has no
+// equivalent, so we do it by hand.
+static void nfc_playlist_normalize(FuriString* path) {
+    FuriString* out = furi_string_alloc();
+    FuriString* comp = furi_string_alloc();
+    size_t len = furi_string_size(path);
+
+    // The trailing i == len iteration flushes the final component.
+    for(size_t i = 0; i <= len; i++) {
+        char c = (i < len) ? furi_string_get_char(path, i) : '/';
+        if(c != '/') {
+            furi_string_push_back(comp, c);
+            continue;
+        }
+        if(furi_string_empty(comp) || furi_string_equal_str(comp, ".")) {
+            // Repeated slash or "." - nothing to add.
+        } else if(furi_string_equal_str(comp, "..")) {
+            size_t slash = furi_string_search_rchar(out, '/');
+            if(slash != FURI_STRING_FAILURE) furi_string_left(out, slash);
+        } else {
+            furi_string_push_back(out, '/');
+            furi_string_cat(out, comp);
+        }
+        furi_string_reset(comp);
+    }
+
+    if(furi_string_empty(out)) furi_string_push_back(out, '/');
+    furi_string_set(path, out);
+    furi_string_free(comp);
+    furi_string_free(out);
+}
+
 // Resolve one raw playlist line into an absolute path. Paths starting with '/'
 // are used as-is; all others are treated as relative to base_dir (a leading
-// "./" is stripped first). `line` is trimmed in place.
+// "./" is stripped first). "." and ".." components are then collapsed so that
+// e.g. "../foo.nfc" climbs out of the playlist's folder as expected. `line` is
+// trimmed in place.
 static void
     nfc_playlist_resolve(const char* base_dir, FuriString* line, FuriString* resolved) {
     furi_string_trim(line);
@@ -106,6 +142,7 @@ static void
         }
         path_concat(base_dir, furi_string_get_cstr(line), resolved);
     }
+    nfc_playlist_normalize(resolved);
 }
 
 // Index a .txt playlist without holding it in RAM: scan once and record the

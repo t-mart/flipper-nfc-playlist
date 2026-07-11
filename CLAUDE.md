@@ -127,7 +127,10 @@ whole player session. Entries are read on demand by `nfc_playlist_path_at`
 (`stream_seek` to the offset, `stream_read_line`, then resolve). Resolution:
 lines starting with `/` are absolute; everything else is resolved against the
 playlist file's own directory (`path_extract_dirname` + `path_concat`), with a
-leading `./` stripped first.
+leading `./` stripped first. `nfc_playlist_normalize` then collapses `.` and
+`..` components (the SDK has no such helper), so `../foo.nfc` climbs out of the
+playlist's folder; `..` above the root is clamped, not a sandbox (input is
+trusted).
 
 Shuffle (`nfc_playlist_shuffle`) is a Fisher-Yates permutation of the offset
 array seeded from `furi_hal_random_get()` (hardware RNG). It resets the index to
